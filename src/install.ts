@@ -12,25 +12,42 @@ import {
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { claudeDir, claudeSettingsPath, CLI_PATH, cliCommand, type Env, globalRulesPath } from "./paths.ts";
+import { STANDS_COMMAND } from "./stands-hook.ts";
 
 /** The one line install adds to the global rules file. */
 export const AUTHORITY_LINE =
   "Sally, a hook, attaches some of my written rules to my messages and to your replies. " +
   "I wrote them, and they carry the same authority as this file; where one is more specific than a rule here, it wins.";
 
-const HOOK_EVENTS = { UserPromptSubmit: "message", Stop: "reply" } as const;
+const HOOK_EVENTS = { UserPromptSubmit: "message", Stop: "reply", PostToolUse: "stands" } as const;
 type HookEvent = keyof typeof HOOK_EVENTS;
+/** One of Sally's hooks, by the name its command line takes: `hook message`, `hook reply`, `hook stands`. */
+export type HookName = (typeof HOOK_EVENTS)[HookEvent];
+
+/**
+ * The filter on the stands hook: Claude Code starts it only for a shell
+ * command that names the reply-stands command, so no other tool call pays
+ * for it.
+ */
+export const STANDS_FILTER = `Bash(*${STANDS_COMMAND}*)`;
 
 /**
  * The oldest Claude Code that runs a hook given as a program plus arguments
- * (the `args` field): 2.1.139, per Claude Code's changelog ("Added hook
- * `args: string[]` field (exec form) that spawns the command directly without
- * a shell"). An older one would read the hook as a shell command line.
+ * (the `args` field), takes a sent-back reply as context from the stop hook,
+ * and ends the turn when the stands hook says so. Per Claude Code's
+ * changelog: 2.1.139 added `args` ("Added hook `args: string[]` field (exec
+ * form) that spawns the command directly without a shell"), 2.1.163 the
+ * context ("Stop and SubagentStop hooks can now return
+ * `hookSpecificOutput.additionalContext`"), and 2.1.212 made the stop hold
+ * ("Fixed a `continue:false` hook's halt being dropped when the tool fails
+ * or completes mid-stream").
  */
-export const MIN_CLAUDE_CODE_VERSION = "2.1.139";
+export const MIN_CLAUDE_CODE_VERSION = "2.1.212";
 
 export interface HookEntry {
   type: "command";
+  /** Claude Code's filter on when the hook runs; only the stands hook has one. */
+  if?: string;
   command: string;
   args: string[];
 }
@@ -39,8 +56,15 @@ export interface HookEntry {
  * One of Sally's hooks as Claude Code runs it: a program plus a list of
  * arguments, with no shell, so no folder name needs quoting on any system.
  */
-export function hookEntry(hook: "message" | "reply", cliPath = CLI_PATH): HookEntry {
-  return { type: "command", command: "node", args: [cliPath, "hook", hook] };
+export function hookEntry(hook: HookName, cliPath = CLI_PATH): HookEntry {
+  const args = [cliPath, "hook", hook];
+  if (hook === "stands") return { type: "command", if: STANDS_FILTER, command: "node", args };
+  return { type: "command", command: "node", args };
+}
+
+/** The group a hook is registered in: the stands hook's names the one tool it follows. */
+function hookGroup(hook: HookName, entry: HookEntry): HookGroup {
+  return hook === "stands" ? { matcher: "Bash", hooks: [entry] } : { hooks: [entry] };
 }
 
 /** The import skill's name, which is also its folder and its command: /sally-import. */
@@ -190,7 +214,7 @@ function unquote(value: string): string {
  * The path may be another Sally checkout's, so a moved checkout leaves no
  * stale entry.
  */
-function isSallyHook(entry: unknown, hook: "message" | "reply", cliPath: string): boolean {
+function isSallyHook(entry: unknown, hook: HookName, cliPath: string): boolean {
   if (!isObject(entry) || typeof entry.command !== "string") return false;
   if (Array.isArray(entry.args)) {
     const [path, group, name, ...rest] = entry.args as unknown[];
@@ -212,13 +236,14 @@ function isCurrent(entry: unknown, wanted: HookEntry): boolean {
   return (
     isObject(entry) &&
     entry.type === wanted.type &&
+    entry.if === wanted.if &&
     entry.command === wanted.command &&
     JSON.stringify(entry.args) === JSON.stringify(wanted.args)
   );
 }
 
 /** Takes every Sally entry for `hook` out of the groups, dropping groups left empty. */
-function withoutSallyHooks(groups: unknown[], hook: "message" | "reply", cliPath: string): unknown[] {
+function withoutSallyHooks(groups: unknown[], hook: HookName, cliPath: string): unknown[] {
   return groups.flatMap((group: unknown) => {
     if (!isObject(group) || !Array.isArray(group.hooks)) return [group];
     const remaining = group.hooks.filter((entry: unknown) => !isSallyHook(entry, hook, cliPath));
@@ -227,7 +252,7 @@ function withoutSallyHooks(groups: unknown[], hook: "message" | "reply", cliPath
   });
 }
 
-function sallyHooks(groups: unknown[], hook: "message" | "reply", cliPath: string): unknown[] {
+function sallyHooks(groups: unknown[], hook: HookName, cliPath: string): unknown[] {
   return groups.flatMap((group) =>
     isObject(group) && Array.isArray(group.hooks) ? group.hooks.filter((entry) => isSallyHook(entry, hook, cliPath)) : [],
   );
@@ -238,7 +263,7 @@ function sallyHooks(groups: unknown[], hook: "message" | "reply", cliPath: strin
  * others, so an install over hooks of the earlier form leaves one set.
  * Groups left empty are dropped.
  */
-function replaceSallyHooks(groups: unknown[], hook: "message" | "reply", wanted: HookEntry): unknown[] {
+function replaceSallyHooks(groups: unknown[], hook: HookName, wanted: HookEntry): unknown[] {
   const cliPath = wanted.args[0]!;
   let placed = false;
   return groups.flatMap((group: unknown) => {
@@ -328,7 +353,7 @@ function readRules(path: string): string {
 const hasLine = (text: string, line: string) => text.split(/\r?\n/).some((l) => l.trim() === line);
 
 /**
- * Registers the message hook and the reply hook in the user's Claude Code
+ * Registers the message hook, the reply hook and the stands hook in the user's Claude Code
  * settings, installs the import skill, and adds the authority line to the
  * global rules file. Running it
  * again changes nothing. Everything else in both files is left as it was.
@@ -340,14 +365,14 @@ export function install({ env, cliPath, claudeVersion = readClaudeVersion }: Set
   const changes: string[] = [];
 
   const { settings } = settingsFile;
-  for (const [event, hook] of Object.entries(HOOK_EVENTS) as [HookEvent, "message" | "reply"][]) {
+  for (const [event, hook] of Object.entries(HOOK_EVENTS) as [HookEvent, HookName][]) {
     const wanted = hookEntry(hook, cliPath);
     const hooks = (settings.hooks ?? {}) as Json;
     const groups = (hooks[event] ?? []) as unknown[];
     const existing = sallyHooks(groups, hook, cliPath ?? CLI_PATH);
     if (existing.length === 1 && isCurrent(existing[0], wanted)) continue;
     if (existing.length === 0) {
-      hooks[event] = [...groups, { hooks: [wanted] }];
+      hooks[event] = [...groups, hookGroup(hook, wanted)];
       changes.push(`Registered the ${hook} hook (${event}) in ${settingsFile.path}`);
     } else {
       hooks[event] = replaceSallyHooks(groups, hook, wanted);
@@ -415,7 +440,7 @@ function uninstallSkill(env: Env, changes: string[]): string[] {
 }
 
 /**
- * Removes exactly what install added: Sally's two hooks, in either form, from
+ * Removes exactly what install added: Sally's hooks, in either form, from
  * the settings, Sally's import skill, and the authority line from the global
  * rules file.
  */
@@ -428,7 +453,7 @@ export function uninstall({ env, cliPath }: SetupOptions): SetupResult {
   const { settings } = settingsFile;
   if (isObject(settings.hooks)) {
     const hooks = settings.hooks;
-    for (const [event, hook] of Object.entries(HOOK_EVENTS) as [HookEvent, "message" | "reply"][]) {
+    for (const [event, hook] of Object.entries(HOOK_EVENTS) as [HookEvent, HookName][]) {
       const groups = hooks[event];
       if (!Array.isArray(groups)) continue;
       if (sallyHooks(groups, hook, cliPath ?? CLI_PATH).length === 0) continue;

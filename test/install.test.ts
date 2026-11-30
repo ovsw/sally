@@ -25,7 +25,7 @@ beforeEach(() => {
   settingsPath = join(sandbox.root, ".claude", "settings.json");
   rulesPath = join(sandbox.root, ".claude", "CLAUDE.md");
   fakeBin = join(sandbox.root, "bin");
-  fakeClaude("2.1.200");
+  fakeClaude("2.1.300");
 });
 afterEach(() => sandbox.cleanup());
 
@@ -55,6 +55,7 @@ function writeFile(path: string, content: string) {
 const sallyHooks = {
   UserPromptSubmit: [{ hooks: [hookEntry("message")] }],
   Stop: [{ hooks: [hookEntry("reply")] }],
+  PostToolUse: [{ matcher: "Bash", hooks: [hookEntry("stands")] }],
 };
 
 /** Sally's hooks as earlier installs wrote them: one shell command line each. */
@@ -109,6 +110,7 @@ it("adds its entries beside the user's own and leaves those untouched", () => {
       ...otherSettings.hooks,
       UserPromptSubmit: [...otherSettings.hooks.UserPromptSubmit, ...sallyHooks.UserPromptSubmit],
       Stop: [...otherSettings.hooks.Stop, ...sallyHooks.Stop],
+      PostToolUse: sallyHooks.PostToolUse,
     },
   });
   expect(read(rulesPath)).toBe(otherRules + "\n" + AUTHORITY_LINE + "\n");
@@ -281,6 +283,18 @@ it("registers each hook as a program plus arguments, with no shell quoting", () 
   expect(hooks.Stop![0]!.hooks[0]).toEqual({ type: "command", command: "node", args: [cli, "hook", "reply"] });
 });
 
+it("registers the stands hook for the reply-stands command only", () => {
+  sally("sally-install");
+
+  const { hooks } = settings() as unknown as { hooks: Record<string, unknown[]> };
+  expect(hooks.PostToolUse).toEqual([
+    {
+      matcher: "Bash",
+      hooks: [{ type: "command", if: "Bash(*reply-stands*)", command: "node", args: [cli, "hook", "stands"] }],
+    },
+  ]);
+});
+
 it("registers hooks that run", () => {
   sally("sally-install");
 
@@ -331,10 +345,13 @@ it("replaces hooks of the earlier form, leaving one set in the new form", () => 
 
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("Replaced the earlier message hook");
+  // An install from before the stands hook existed gains it.
+  expect(result.stdout).toContain("Registered the stands hook (PostToolUse)");
   expect(settings()).toEqual({
     hooks: {
       UserPromptSubmit: [{ hooks: [{ type: "command", command: "echo before-prompt" }, hookEntry("message")] }],
       Stop: [{ hooks: [hookEntry("reply")] }],
+      PostToolUse: sallyHooks.PostToolUse,
     },
   });
 
@@ -378,7 +395,7 @@ it("leaves alone a user's own hook that only looks like Sally's", () => {
 
   expect(sally("sally-install").status).toBe(0);
   expect(settings()).toEqual({
-    hooks: { UserPromptSubmit: [...lookalikes.UserPromptSubmit, ...sallyHooks.UserPromptSubmit], Stop: sallyHooks.Stop },
+    hooks: { UserPromptSubmit: [...lookalikes.UserPromptSubmit, ...sallyHooks.UserPromptSubmit], Stop: sallyHooks.Stop, PostToolUse: sallyHooks.PostToolUse },
   });
 
   expect(sally("sally-uninstall").status).toBe(0);

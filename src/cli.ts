@@ -3,6 +3,7 @@
 // command starts fast and never loads web app code.
 import { runMessageHook } from "./message-hook.ts";
 import { runReplyHook } from "./reply-hook.ts";
+import { runStandsHook, STANDS_COMMAND } from "./stands-hook.ts";
 
 const hooks = { message: runMessageHook, reply: runReplyHook };
 
@@ -23,6 +24,13 @@ async function main(args: string[]): Promise<number> {
     }
     return 0;
   }
+  if (group === "hook" && name === "stands") {
+    const output = runStandsHook(await readStdin());
+    if (output) process.stdout.write(output + "\n");
+    return 0;
+  }
+  // Nothing to do: the stands hook ends the turn when Claude runs this.
+  if (group === STANDS_COMMAND) return 0;
   if (group === "sally-install" || group === "sally-uninstall") {
     // Loaded only here, so the hooks never pay for it.
     const { runInstall, runUninstall } = await import("./install-command.ts");
@@ -95,7 +103,8 @@ async function main(args: string[]): Promise<number> {
       "       node src/cli.ts rules list|show|create|edit",
       "       node src/cli.ts import start|add|show|list|backup|removed",
       "       node src/cli.ts evaluate FILE [--scale]",
-      "       node src/cli.ts hook message|reply",
+      "       node src/cli.ts reply-stands",
+      "       node src/cli.ts hook message|reply|stands",
       "Run it in Sally's folder, or give the full path to src/cli.ts.",
       "",
     ].join("\n"),

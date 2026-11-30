@@ -186,7 +186,8 @@ one rule.
   the right thing from the start.
 - **Reply check** when the situation is visible only in Claude's handover. The
   condition describes the failure itself. When it matches, Claude gets the
-  instruction and one chance to revise the reply.
+  instruction and one chance to revise the reply. A reply that already
+  follows the instruction is left as it is and shown once.
 
 Each condition has a Message switch and a Reply switch that say which check
 uses it. One rule can cover both checks: a condition worded for your message,
