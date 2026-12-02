@@ -289,6 +289,10 @@ import and how to write a rule that matches well.
 Keep the checkout where it is: the hooks and the skill point at it. If you
 move it, run `node src/cli.ts sally-install` again from the new place.
 
+If you installed an earlier version, run `node src/cli.ts sally-install`
+again after you update the checkout: a newer version can add a hook, and only
+install registers it. Running install again changes nothing else.
+
 `node src/cli.ts sally-install --yes` asks nothing: it downloads the
 dependencies when they are missing, registers the hooks, the authority line
 and the skill, and leaves the key to you. Install does the same

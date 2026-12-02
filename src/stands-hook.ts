@@ -5,9 +5,17 @@
  */
 export const STANDS_COMMAND = "reply-stands";
 
-/** Whether a shell command line runs Sally's reply-stands command, from any checkout. */
+/** One command on a shell line that runs it: `node`, the path to cli.ts (quoted or not), then the command and nothing after. */
+const STANDS_INVOCATION = new RegExp(`^node\\s+(?:"[^"]*cli\\.ts"|'[^']*cli\\.ts'|\\S*cli\\.ts)\\s+${STANDS_COMMAND}$`);
+
+/**
+ * Whether a shell command line runs Sally's reply-stands command, from any
+ * checkout. The line is read one command at a time, so the command's text
+ * passed to another program (`echo`, `grep`) does not count: only running it
+ * ends the turn.
+ */
 function runsStandsCommand(command: string): boolean {
-  return new RegExp(`cli\\.ts["']?\\s+${STANDS_COMMAND}(?![\\w-])`).test(command);
+  return command.split(/&&|\|\||;|\n/).some((part) => STANDS_INVOCATION.test(part.trim()));
 }
 
 /**

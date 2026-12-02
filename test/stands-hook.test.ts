@@ -48,6 +48,10 @@ describe("a sent-back reply that already follows its rules", () => {
       `${cliCommand()} false-positive "Local link"`,
       `${cliCommand()} rules list`,
       "grep -rn reply-stands src",
+      `echo '${cliCommand()} reply-stands'`,
+      `echo 'cli.ts reply-stands'`,
+      `grep -n "cli.ts reply-stands" README.md`,
+      `echo "done; ${cliCommand()} reply-stands"`,
       `${cliCommand()} reply-stands-later`,
     ]) {
       expect(runStandsHook(afterCommand(command))).toBe("");
