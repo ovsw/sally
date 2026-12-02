@@ -42,6 +42,17 @@ describe("a sent-back reply that already follows its rules", () => {
     expect(JSON.parse(runStandsHook(afterCommand(command)))).toEqual(END_TURN);
   });
 
+  it("ends the turn when the command runs after another on the same line or the next", () => {
+    for (const command of [
+      `cd /tmp; ${cliCommand()} reply-stands`,
+      `echo 'a; b' && ${cliCommand()} reply-stands`,
+      `true\n${cliCommand()} reply-stands`,
+      "node /tmp/sally/src/cli.ts reply-stands",
+    ]) {
+      expect(JSON.parse(runStandsHook(afterCommand(command)))).toEqual(END_TURN);
+    }
+  });
+
   it("lets every other command go on, the false-positive report among them", () => {
     for (const command of [
       "pnpm test",
@@ -52,6 +63,10 @@ describe("a sent-back reply that already follows its rules", () => {
       `echo 'cli.ts reply-stands'`,
       `grep -n "cli.ts reply-stands" README.md`,
       `echo "done; ${cliCommand()} reply-stands"`,
+      "echo 'before; node /tmp/cli.ts reply-stands; after'",
+      'echo "before && node /tmp/cli.ts reply-stands"',
+      `true || ${cliCommand()} reply-stands`,
+      `echo x | ${cliCommand()} reply-stands`,
       `${cliCommand()} reply-stands-later`,
     ]) {
       expect(runStandsHook(afterCommand(command))).toBe("");

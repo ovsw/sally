@@ -9,13 +9,57 @@ export const STANDS_COMMAND = "reply-stands";
 const STANDS_INVOCATION = new RegExp(`^node\\s+(?:"[^"]*cli\\.ts"|'[^']*cli\\.ts'|\\S*cli\\.ts)\\s+${STANDS_COMMAND}$`);
 
 /**
+ * The commands on a shell line that run when everything before them
+ * succeeded: the line cut at each `;`, `&&` and line break that stands
+ * outside quotes. A command after `||` runs only when the one before it
+ * failed, and one after `|` is fed by it, so neither is given.
+ */
+function commandsRun(line: string): string[] {
+  const commands: string[] = [];
+  let current = "";
+  let quote: string | undefined;
+  let counts = true;
+  const end = (nextCounts: boolean) => {
+    if (counts) commands.push(current.trim());
+    current = "";
+    counts = nextCounts;
+  };
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!;
+    if (quote) {
+      if (char === quote) quote = undefined;
+      else if (char === "\\" && quote === '"') current += line[i++];
+      current += line[i] ?? "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (char === "\\") {
+      current += char + (line[++i] ?? "");
+    } else if (char === ";" || char === "\n") {
+      end(true);
+    } else if (char === "&" && line[i + 1] === "&") {
+      i++;
+      end(true);
+    } else if (char === "|") {
+      if (line[i + 1] === "|") i++;
+      end(false);
+    } else {
+      current += char;
+    }
+  }
+  // A quote left open means the line is not what it seems: count nothing after it.
+  if (!quote) end(true);
+  return commands;
+}
+
+/**
  * Whether a shell command line runs Sally's reply-stands command, from any
  * checkout. The line is read one command at a time, so the command's text
  * passed to another program (`echo`, `grep`) does not count: only running it
  * ends the turn.
  */
 function runsStandsCommand(command: string): boolean {
-  return command.split(/&&|\|\||;|\n/).some((part) => STANDS_INVOCATION.test(part.trim()));
+  return commandsRun(command).some((part) => STANDS_INVOCATION.test(part));
 }
 
 /**
