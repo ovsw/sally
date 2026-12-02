@@ -48,6 +48,9 @@ describe("a sent-back reply that already follows its rules", () => {
       `echo 'a; b' && ${cliCommand()} reply-stands`,
       `true\n${cliCommand()} reply-stands`,
       "node /tmp/sally/src/cli.ts reply-stands",
+      `echo x | ${cliCommand()} reply-stands`,
+      `echo ok # a note\n${cliCommand()} reply-stands`,
+      `echo 'a # b'; ${cliCommand()} reply-stands`,
     ]) {
       expect(JSON.parse(runStandsHook(afterCommand(command)))).toEqual(END_TURN);
     }
@@ -66,7 +69,8 @@ describe("a sent-back reply that already follows its rules", () => {
       "echo 'before; node /tmp/cli.ts reply-stands; after'",
       'echo "before && node /tmp/cli.ts reply-stands"',
       `true || ${cliCommand()} reply-stands`,
-      `echo x | ${cliCommand()} reply-stands`,
+      `echo ok # example; ${cliCommand()} reply-stands`,
+      `true || echo x | ${cliCommand()} reply-stands`,
       `${cliCommand()} reply-stands-later`,
     ]) {
       expect(runStandsHook(afterCommand(command))).toBe("");

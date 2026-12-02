@@ -11,8 +11,10 @@ const STANDS_INVOCATION = new RegExp(`^node\\s+(?:"[^"]*cli\\.ts"|'[^']*cli\\.ts
 /**
  * The commands on a shell line that run when everything before them
  * succeeded: the line cut at each `;`, `&&` and line break that stands
- * outside quotes. A command after `||` runs only when the one before it
- * failed, and one after `|` is fed by it, so neither is given.
+ * outside quotes or a comment. A command after `||` runs only when the one
+ * before it failed, so it is not given. The text of the line cannot say
+ * whether a command failed, so one after `&&` is taken to run: that is the
+ * form the sent-back text gives after a false-positive report.
  */
 function commandsRun(line: string): string[] {
   const commands: string[] = [];
@@ -35,14 +37,22 @@ function commandsRun(line: string): string[] {
       current += char;
     } else if (char === "\\") {
       current += char + (line[++i] ?? "");
+    } else if (char === "#" && (i === 0 || /[\s;&|()]/.test(line[i - 1]!))) {
+      // A comment runs to the end of the line; the line break still ends the command.
+      while (i + 1 < line.length && line[i + 1] !== "\n") i++;
     } else if (char === ";" || char === "\n") {
       end(true);
     } else if (char === "&" && line[i + 1] === "&") {
       i++;
       end(true);
     } else if (char === "|") {
-      if (line[i + 1] === "|") i++;
-      end(false);
+      if (line[i + 1] === "|") {
+        i++;
+        end(false);
+      } else {
+        // A pipe's right side runs whenever its left side does.
+        end(counts);
+      }
     } else {
       current += char;
     }
