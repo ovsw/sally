@@ -1,9 +1,10 @@
 import { type CheckInput, type CheckResult, createEngine, type Match } from "./engine.ts";
 import { createJevMatcher } from "./jev.ts";
 import type { Matcher } from "./matcher.ts";
-import { formatBroken, REPORT_LINE } from "./message-hook.ts";
-import { databasePath, type Env, readApiKey } from "./paths.ts";
+import { formatBroken } from "./message-hook.ts";
+import { cliCommand, databasePath, type Env, readApiKey } from "./paths.ts";
 import { createRulesService } from "./rules.ts";
+import { STANDS_COMMAND } from "./stands-hook.ts";
 import { openStore } from "./store.ts";
 import { finalReplyFromTranscript } from "./transcript.ts";
 import { recordReply, recordRevisedReply } from "./turns.ts";
@@ -44,13 +45,23 @@ function finalReply(input: StopInput): string | undefined {
 const SENT_BACK_HEADER =
   "Sally, an automatic check on the reply you just wrote, not a message to answer: the rules below are the user's own written rules, and they may bear on that reply.";
 
-const REVISE_LINE =
-  "Reread your reply against them. If it breaks one, write the corrected reply, to the user and about their request. If it already follows them, give the user its short version again. Either way, do not mention Sally, these rules or this check.";
+// Claude Code makes Claude take another turn whenever a reply is sent back,
+// and whatever Claude writes in it is shown to the user. Told to write
+// nothing, Claude repeats the reply. So a reply that already follows the
+// rules gets a command to run instead of text, and the stands hook ends the
+// turn on it (see stands-hook.ts).
+const REVISE_LINE = `Reread your reply against them, then do one of two things. If it breaks a rule, write the corrected reply, to the user and about their request. If it already follows them, write no text and run this, which ends the turn: ${cliCommand()} ${STANDS_COMMAND}`;
+
+const ONCE_LINE =
+  "The user already has that reply: never give it to them again, in full or in short. Never mention Sally, these rules or this check.";
+
+/** How Claude reports a rule that does not fit a reply, before it decides between the corrected reply and the command above. */
+const REPLY_REPORT_LINE = `If one of these rules does not fit, run this first and write nothing about it; a rule that does not fit is not a broken one: ${cliCommand()} false-positive "<rule name>"`;
 
 /** The text a sent-back reply gets: the header, each rule's name and instruction, what to do, and how to report a rule that does not fit. */
 function formatSentBack(matches: Match[]): string {
   const rules = matches.map((f) => `Rule: ${f.name}\n${f.instruction}`);
-  return [SENT_BACK_HEADER, ...rules, REVISE_LINE, REPORT_LINE].join("\n\n");
+  return [SENT_BACK_HEADER, ...rules, REVISE_LINE, ONCE_LINE, REPLY_REPORT_LINE].join("\n\n");
 }
 
 /** What the user sees when a reply check failed: the reply is already written, so it stands, with this warning. */
@@ -60,8 +71,8 @@ export function formatUnchecked(failure: string): string {
 
 /**
  * The stop hook. Takes the hook input Claude Code sends on stdin and returns
- * what to print on stdout: a block with the matched instructions as the
- * reason when a reply-check rule matches, otherwise nothing. When Claude Code
+ * what to print on stdout: the matched instructions as context that keeps
+ * the turn going when a reply-check rule matches, otherwise nothing. When Claude Code
  * is already continuing because of a stop hook, the revised reply is
  * recorded and let through without a check. When the check failed and the
  * stop-on-failure setting is on, the user gets a warning that the reply was
@@ -111,7 +122,11 @@ export async function runReplyHook(stdin: string, options: ReplyHookOptions): Pr
         return JSON.stringify({ systemMessage: formatUnchecked(result.failure ?? "unknown error") });
       }
       if (result.outcome !== "sent_back") return "";
-      return JSON.stringify({ decision: "block", reason: formatSentBack(result.matches) });
+      // Context, not a block: both keep the turn going, but Claude Code hands
+      // Claude a block's reason twice and shows the user a hook error.
+      return JSON.stringify({
+        hookSpecificOutput: { hookEventName: "Stop", additionalContext: formatSentBack(result.matches) },
+      });
     } finally {
       store.close();
     }

@@ -140,7 +140,7 @@ describe("guided install in a terminal", () => {
     expect(existsSync(databasePath(sandbox.env))).toBe(true);
     expect(sandbox.query("SELECT COUNT(*) AS rules FROM rules")).toEqual([{ rules: 0 }]);
     expect(JSON.parse(read(settingsPath))).toEqual({
-      hooks: { UserPromptSubmit: [{ hooks: [hookEntry("message")] }], Stop: [{ hooks: [hookEntry("reply")] }] },
+      hooks: { UserPromptSubmit: [{ hooks: [hookEntry("message")] }], Stop: [{ hooks: [hookEntry("reply")] }], PostToolUse: [{ matcher: "Bash", hooks: [hookEntry("stands")] }] },
     });
     expect(read(rulesPath)).toBe(AUTHORITY_LINE + "\n");
     expect(result.stdout).toMatch(/Next step: import your rules/);
@@ -336,7 +336,7 @@ describe("the dependencies the web app needs", () => {
       // Everything else is installed, but the exit status says the download failed.
       expect(result.code).toBe(1);
       expect(JSON.parse(read(settingsPath))).toEqual({
-        hooks: { UserPromptSubmit: [{ hooks: [hookEntry("message")] }], Stop: [{ hooks: [hookEntry("reply")] }] },
+        hooks: { UserPromptSubmit: [{ hooks: [hookEntry("message")] }], Stop: [{ hooks: [hookEntry("reply")] }], PostToolUse: [{ matcher: "Bash", hooks: [hookEntry("stands")] }] },
       });
       expect(existsSync(skillPath(sandbox.env))).toBe(true);
       expect(read(rulesPath)).toBe(AUTHORITY_LINE + "\n");

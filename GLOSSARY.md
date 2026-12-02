@@ -105,7 +105,7 @@ _Avoid_: Close match, borderline match
 How a match reaches Claude in a message check: its instruction goes with the user's message.
 
 **Sent back**:
-How a match reaches Claude in a reply check: Claude gets its instruction and one chance to revise the reply.
+How a match reaches Claude in a reply check: Claude gets its instruction and one chance to revise the reply. A reply that broke the rule gets one corrected reply; a reply that already followed it stands, and the turn ends with nothing more shown to the user.
 
 **Outcome**:
 How a check ended: nothing (no rule matched), attached, sent back, skipped, or failed.

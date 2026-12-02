@@ -90,7 +90,9 @@ The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
   the matching instructions to it before Claude starts work.
 - **Reply check:** when Claude finishes its reply, Sally scores that reply.
   On a match, Claude gets the instruction and one chance to revise before the
-  turn ends. The same turn is never sent back twice.
+  turn ends. If the reply broke the rule, Claude writes one corrected reply.
+  If it already followed the rule, Claude writes nothing more and the turn
+  ends: you see the reply once. The same turn is never sent back twice.
 
 ## How matching behaves
 
@@ -197,7 +199,7 @@ than its sources.
 | Setting | Default | What it does |
 | :- | :- | :- |
 | **Message cutoff** | 0.6 | The score a condition must reach for its rule to match in a message check. Raise it if rules match when they should not; lower it if they are missed. |
-| **Reply cutoff** | 0.6 | The same for a reply check. A match there makes Claude write a whole extra reply, so it is worth setting higher if replies are sent back when they did not break the rule. |
+| **Reply cutoff** | 0.6 | The same for a reply check. A match there makes Claude reread its reply before the turn ends, so it is worth setting higher if replies are sent back when they did not break the rule. |
 | **Time limit** | 10,000 ms | How long a check waits for Jev before giving up. At most 10 seconds, so that two tries fit inside the 30 seconds Claude Code gives a hook. |
 | **Stop the turn when a check fails** | On | See [When a check fails](#when-a-check-fails). |
 | **Recent checks** | 100 | How many of the latest checks count as recent for the settings below. |
@@ -245,7 +247,7 @@ Sally runs on Linux, macOS and Windows.
 - **Node 24 or newer.** The database is SQLite, which ships with Node, so
   there is nothing else to set up.
 - **git**, to get Sally and because a project is a git repository.
-- **Claude Code 2.1.139 or newer.** Install warns you when yours is older.
+- **Claude Code 2.1.212 or newer.** Install warns you when yours is older.
 - **A Jev API key from TypeSafe.** Jev is in early access.
 
 ### Steps
@@ -272,8 +274,9 @@ Install then walks you through the rest:
 4. It tests the key with one call to Jev. If the test fails it says why, and
    you can paste again or save the key anyway.
 5. It saves the key and creates the database.
-6. It registers the message hook (`UserPromptSubmit`) and the reply hook
-   (`Stop`) in `~/.claude/settings.json`, pointing at this checkout, and adds
+6. It registers the message hook (`UserPromptSubmit`), the reply hook
+   (`Stop`) and the stands hook (`PostToolUse`) in `~/.claude/settings.json`,
+   pointing at this checkout, and adds
    one line to `~/.claude/CLAUDE.md` saying that the rules Sally attaches are
    yours and carry the same authority as that file.
 7. It adds the `sally-import` skill to Claude Code.
@@ -285,6 +288,10 @@ import and how to write a rule that matches well.
 
 Keep the checkout where it is: the hooks and the skill point at it. If you
 move it, run `node src/cli.ts sally-install` again from the new place.
+
+If you installed an earlier version, run `node src/cli.ts sally-install`
+again after you update the checkout: a newer version can add a hook, and only
+install registers it. Running install again changes nothing else.
 
 `node src/cli.ts sally-install --yes` asks nothing: it downloads the
 dependencies when they are missing, registers the hooks, the authority line
@@ -391,6 +398,13 @@ pnpm check   # typecheck, lint and tests
 
 The user-prompt-submit hook runs `node <checkout>/src/cli.ts hook message`;
 the stop hook runs `node <checkout>/src/cli.ts hook reply`.
+
+Claude Code makes Claude take another turn whenever a reply is sent back, and
+shows you whatever Claude writes in it. So when a sent-back reply already
+follows its rules, Claude writes nothing and runs
+`node <checkout>/src/cli.ts reply-stands`. The post-tool-use hook,
+`node <checkout>/src/cli.ts hook stands`, runs only after that command and
+ends the turn there.
 
 `pnpm dev` runs the web app with hot reload on sample data: a database in
 `.dev/` and a stand-in matcher, so it needs no API key and never touches the

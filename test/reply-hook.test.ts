@@ -56,6 +56,10 @@ const turns = () =>
     "SELECT session_id, message_check_id, reply_check_id, reply, revised_reply FROM turns ORDER BY id",
   );
 
+/** The text a sent-back reply hands Claude; undefined when the reply was let through. */
+const sentBackText = (output: string): string | undefined =>
+  output ? (JSON.parse(output).hookSpecificOutput?.additionalContext as string | undefined) : undefined;
+
 const replyRule = (name = "Local link", conditions = ["The reply reports a visual change with no local link."]) =>
   sandbox.liveRule({ name, checkType: "reply", instruction: `Instruction for ${name}.`, conditions });
 
@@ -76,13 +80,17 @@ describe("reply check", () => {
     });
 
     const parsed = JSON.parse(output);
-    expect(parsed.decision).toBe("block");
-    expect(parsed.reason).toMatch(/^Sally, an automatic check on the reply you just wrote, not a message to answer/);
-    expect(parsed.reason).toContain(`Rule: Local link\n${instruction}`);
-    expect(parsed.reason).toContain("If it breaks one, write the corrected reply, to the user and about their request.");
-    expect(parsed.reason).toContain("If it already follows them, give the user its short version again.");
-    expect(parsed.reason).toContain("do not mention Sally, these rules or this check.");
-    expect(parsed.reason).toMatch(/If one of these rules does not fit, run this and leave it out of your reply: .+ false-positive "<rule name>"$/);
+    // Context that keeps the turn going, not a block: Claude Code hands Claude a block's reason twice.
+    expect(parsed).toEqual({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: expect.any(String) } });
+    const sentBack = sentBackText(output);
+    expect(sentBack).toMatch(/^Sally, an automatic check on the reply you just wrote, not a message to answer/);
+    expect(sentBack).toContain(`Rule: Local link\n${instruction}`);
+    expect(sentBack).toContain("If it breaks a rule, write the corrected reply, to the user and about their request.");
+    expect(sentBack).toMatch(/If it already follows them, write no text and run this, which ends the turn: node ".+cli\.ts" reply-stands\n/);
+    expect(sentBack).toContain("never give it to them again, in full or in short.");
+    expect(sentBack).not.toContain("short version again");
+    expect(sentBack).toContain("Never mention Sally, these rules or this check.");
+    expect(sentBack).toMatch(/If one of these rules does not fit, run this first and write nothing about it; a rule that does not fit is not a broken one: .+ false-positive "<rule name>"$/);
     expect(matcher.calls).toHaveLength(1);
     expect(matcher.calls[0]!.text).toBe("Done, the header is smaller.");
     expect(checks()).toMatchObject([{ check_type: "reply", text: "Done, the header is smaller.", outcome: "sent_back" }]);
@@ -115,7 +123,7 @@ describe("reply check", () => {
       env: sandbox.env,
       matcher,
     });
-    expect(JSON.parse(above).decision).toBe("block");
+    expect(sentBackText(above)).toBeDefined();
     expect(sandbox.query("SELECT outcome, cutoff FROM checks ORDER BY id")).toEqual([
       { outcome: "nothing", cutoff: 0.8 },
       { outcome: "sent_back", cutoff: 0.7 },
@@ -148,7 +156,7 @@ describe("the once-per-turn guard", () => {
 
     await runMessageHook(hookInput("Make the header smaller"), { env: sandbox.env, matcher });
     const first = await runReplyHook(stopInput({ last_assistant_message: "Done." }), { env: sandbox.env, matcher });
-    expect(JSON.parse(first).decision).toBe("block");
+    expect(sentBackText(first)).toBeDefined();
     expect(matcher.calls).toHaveLength(2);
 
     const second = await runReplyHook(
@@ -328,8 +336,8 @@ describe("a failed reply check", () => {
         return { scores: Object.fromEntries(conditions.map((c) => [c.id, 0.9])), inputTokens: 42 };
       },
     });
-    const output = JSON.parse(await runReplyHook(stopInput({ last_assistant_message: "All done." }), { env: sandbox.env, matcher }));
-    expect(output.decision).toBe("block");
+    const output = await runReplyHook(stopInput({ last_assistant_message: "All done." }), { env: sandbox.env, matcher });
+    expect(sentBackText(output)).toBeDefined();
     expect(checks()).toMatchObject([{ outcome: "sent_back", error: null }]);
   });
 
@@ -384,7 +392,7 @@ describe("a rule in both checks", () => {
     });
 
     expect(JSON.parse(attached).hookSpecificOutput.additionalContext).toContain(`Rule: Local link\n${instruction}`);
-    expect(JSON.parse(sentBack)).toMatchObject({ decision: "block", reason: expect.stringContaining(instruction) });
+    expect(sentBackText(sentBack)).toContain(instruction);
     // Each check sends only the conditions on for it.
     expect(matcher.calls.map((call) => call.conditions.map((c) => c.text))).toEqual([[forMessage], [forReply]]);
     expect(checks()).toMatchObject([
@@ -405,7 +413,7 @@ describe("a rule in both checks", () => {
     const context: string = JSON.parse(attached).hookSpecificOutput.additionalContext;
     expect(context).toContain("Message instruction.");
     expect(context).not.toContain("Reply instruction.");
-    const reason: string = JSON.parse(sentBack).reason;
+    const reason = sentBackText(sentBack);
     expect(reason).toContain("Reply instruction.");
     expect(reason).not.toContain("Message instruction.");
     expect(scored()).toEqual([
